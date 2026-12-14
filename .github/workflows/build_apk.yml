@@ -1,0 +1,102 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.19.0'
+          channel: 'stable'
+      
+      - name: Backup custom icons
+        run: |
+          mkdir -p /tmp/custom_icons
+          cp -r android/app/src/main/res/mipmap-* /tmp/custom_icons/ 2>/dev/null || true
+      
+      - name: Clean android folder
+        run: |
+          rm -rf android test .idea README.md analysis_options.yaml
+      
+      - name: Generate Android
+        run: |
+          flutter create . --platforms=android --project-name=duniamu_app --org=duniamu.app.com
+          # Fix minSdkVersion untuk flutter_tts
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/' android/app/build.gradle
+          sed -i 's/minSdkVersion 19/minSdkVersion 21/' android/app/build.gradle
+          sed -i 's/minSdkVersion 16/minSdkVersion 21/' android/app/build.gradle
+      
+      # === INJECT SEMUA PERMISSION ===
+      - name: Inject ALL permissions to AndroidManifest
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          cat > /tmp/permissions.xml << 'EOF'
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.VIBRATE"/>
+              <uses-permission android:name="android.permission.WAKE_LOCK"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.CAMERA"/>
+          EOF
+          # Sisipkan permissions SEBELUM <application
+          awk '/<application/ { while ((getline line < "/tmp/permissions.xml") > 0) print line; close("/tmp/permissions.xml") } { print }' $MANIFEST > /tmp/new_manifest.xml
+          mv /tmp/new_manifest.xml $MANIFEST
+          echo "=== AndroidManifest.xml setelah inject ==="
+          cat $MANIFEST
+      
+      - name: Restore custom icons
+        run: |
+          for folder in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            if [ -d "/tmp/custom_icons/$folder" ]; then
+              cp /tmp/custom_icons/$folder/*.png android/app/src/main/res/$folder/ 2>/dev/null || true
+            fi
+          done
+      
+      - name: Update label
+        run: |
+          sed -i 's/android:label="duniamu_app"/android:label="Duniamu"/' android/app/src/main/AndroidManifest.xml
+          # Izinkan Cleartext HTTP untuk Localhost Server (WebView)
+          sed -i 's/<application/<application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
+      - name: Add TTS Queries to Manifest
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          # Cari tag penutup manifest dan sisipkan queries TTS sebelum penutup
+          if ! grep -q "android.intent.action.TTS_SERVICE" $MANIFEST; then
+            sed -i 's|</manifest>|    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n    </queries>\n</manifest>|' $MANIFEST
+          fi
+
+      
+      - name: Clean Flutter
+        run: flutter clean
+
+      - name: Get Packages
+        run: flutter pub get
+      
+      - name: Build APK
+        run: flutter build apk --release
+      
+      - name: Rename APK
+        run: |
+          mv build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/duniamu.apk
+      
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: duniamu-apk
+          path: build/app/outputs/flutter-apk/duniamu.apk
+          retention-days: 30
