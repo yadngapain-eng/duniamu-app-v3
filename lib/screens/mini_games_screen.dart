@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../api_service.dart';
+import '../gamepad/gamepad_bridge.dart';
 
 // ==========================================
 // SERVER HTTP LOKAL (MENYAJIKAN RUFFLE & GAME)
@@ -165,6 +166,7 @@ class GamePlayerScreen extends StatefulWidget {
 
 class _GamePlayerScreenState extends State<GamePlayerScreen> {
   late final WebViewController _controller;
+  GamepadBridge? _gamepad;
   
   bool _isInitializing = true;
   bool _isDownloading = false;
@@ -186,8 +188,9 @@ class _GamePlayerScreenState extends State<GamePlayerScreen> {
       ..setBackgroundColor(const Color(0xFF000000))
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageFinished: (String url) {
+          onPageFinished: (String url) async {
             if (mounted) setState(() => _isInitializing = false);
+            await _gamepad?.inject();
             // Auto-focus canvas
             _controller.runJavaScript('''
               setTimeout(function() {
@@ -199,6 +202,7 @@ class _GamePlayerScreenState extends State<GamePlayerScreen> {
           },
         ),
       );
+    _gamepad = GamepadBridge(_controller);
     _initGame();
   }
 
